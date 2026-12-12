@@ -35,4 +35,5 @@ dependencies:
   espressif/mqtt: "*"
 
   # On-device wakeword + AFE (WakeNet "Computer", WebRTC VAD).
-  espressif/esp-sr: ^2.1.5
+  espressif/esp-sr: "2.5.4"
+  espressif/esp-dl: "3.3.12"

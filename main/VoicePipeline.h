@@ -34,6 +34,13 @@ public:
     // so a fresh model can be uploaded, instead of boot-looping.
     void start();
 
+    // Live WakeNet threshold, 0.0-1.0 (esp-sr's per-model value is ~0.63)
+    void setWakeThreshold(float t);
+
+    // Open a capture window without a wake word (used to ask again).
+    // delayMs lets the spoken prompt finish before the mic opens.
+    void listenNow(uint32_t ms, uint32_t delayMs);
+
     // Permanently suspend the feed/detect/tone tasks so nothing reads the
     // memory-mapped model flash any more. Called by the /model upload handler
     // right before it rewrites the model partition; the device reboots
@@ -65,6 +72,12 @@ private:
     TaskHandle_t captureTaskHandle_ = nullptr;
 
     bool     started_ = false;
+    volatile bool forceListen_ = false;
+    uint32_t forceListenAt_ = 0;
+    uint32_t forceListenMs_ = 0;
+    // True while the wake blip is playing: those frames are the beep, not the
+    // user, so the detect task drops them from the capture and from the gate.
+    volatile bool toneBusy_ = false;
     char     wakeModel_[32] = {0};
     uint32_t wakeCount_ = 0;  // wakes since boot; only touched by the detect task
 

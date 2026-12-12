@@ -80,6 +80,10 @@
 
 static const char* TAG = "wsvoice";
 
+// Defined in VoicePipeline.cpp; the logger hook below fills them in.
+extern volatile float    g_wakeProb;
+extern volatile uint32_t g_wakeProbTick;
+
 namespace {
 
 // Signalled once on the first STA IP; drives the "connected" tone.
@@ -122,6 +126,7 @@ struct App {
     TtsClient*   tts = nullptr;  // set once constructed, later in app_main
     TimerManager* timer = nullptr;  // set once constructed, later in app_main
     PcmPlayer*   player = nullptr;  // set once constructed, later in app_main
+    VoicePipeline* voice = nullptr; // set once constructed, later in app_main
 };
 
 // Wi-Fi getting an IP doesn't mean the broker is actually reachable (auth
@@ -203,6 +208,59 @@ esp_err_t handlePlay(MqttClient*, const std::string&, const JsonWrapper& d, void
     std::string url;
     d.GetField("url", url);
     if (app->player) app->player->play(url);
+    return ESP_OK;
+}
+
+
+// --- WakeNet probability capture -------------------------------------------
+// The SDK exposes no wake confidence: esp_wn_trigger.c computes it and logs
+// "detected, prob:%f". We tee the logger, keep the value, and publish it with
+// the wake event so the threshold can be tuned from data instead of guesses.
+static char       g_probTag[24]  = {0};
+static vprintf_like_t s_prev_vprintf = nullptr;
+
+static int logHook(const char* fmt, va_list args) {
+    char buf[256];
+    va_list copy;
+    va_copy(copy, args);
+    vsnprintf(buf, sizeof(buf), fmt, copy);
+    va_end(copy);
+    const char* hit = strstr(buf, "detected, prob:");
+    if (hit != nullptr) {
+        g_wakeProb = strtof(hit + strlen("detected, prob:"), nullptr);
+        g_wakeProbTick = xTaskGetTickCount();
+        const char* sep = strstr(buf, ": ");
+        if (sep && (size_t)(sep - buf) < sizeof(g_probTag)) {
+            memcpy(g_probTag, buf, (size_t)(sep - buf));
+            g_probTag[sep - buf] = 0;
+        }
+    }
+    return s_prev_vprintf ? s_prev_vprintf(fmt, args) : vprintf(fmt, args);
+}
+
+// {"on":1} raises every component to DEBUG so the prob line emits; {"on":0}
+// puts it back. Serial only, and only while measuring.
+esp_err_t handleWakeDebug(MqttClient*, const std::string&, const JsonWrapper& d, void* ctx) {
+    int on = 0;
+    d.GetField("on", on);
+    esp_log_level_set("*", on ? ESP_LOG_DEBUG : ESP_LOG_INFO);
+    ESP_LOGI(TAG, "wake debug logs %s", on ? "on" : "off");
+    return ESP_OK;
+}
+
+// {"ms":6000,"delay_ms":2200} opens a capture window with no wake word, so the
+// user can simply repeat themselves after an "ask again" prompt. delay_ms
+// lets the spoken prompt finish first; the LED goes green when it opens.
+esp_err_t handleListen(MqttClient*, const std::string&, const JsonWrapper& d, void* ctx) {
+    auto* app = static_cast<App*>(ctx);
+    int ms = 6000, delay = 2200;
+    d.GetField("ms", ms);
+    d.GetField("delay_ms", delay);
+    if (ms < 1000) ms = 1000;
+    if (ms > 8000) ms = 8000;
+    if (delay < 0) delay = 0;
+    if (delay > 5000) delay = 5000;
+    if (app->voice) app->voice->listenNow((uint32_t)ms, (uint32_t)delay);
     return ESP_OK;
 }
 
@@ -314,6 +372,12 @@ extern "C" void app_main(void) {
     s_got_ip = xSemaphoreCreateBinary();
     s_connected = xSemaphoreCreateBinary();  // created before Wi-Fi can signal it
 
+    // WakeNet10's AFE leaves internal RAM fragmented (largest block ~1.9 KB),
+    // which is too small for httpd's 4 KB task stack. Hold a contiguous block
+    // from boot and release it just before the web server starts.
+    static void* s_internal_reserve = heap_caps_malloc(8192, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    ESP_LOGI(TAG, "internal reserve: %s", s_internal_reserve ? "ok (8 KB)" : "failed");
+
     // Wi-Fi: ESP-Touch v2 provisioning on first boot, else reconnect. onGotIp
     // feeds OTA rollback verification.
     static WiFiManager wifi(nvs, onGotIp, nullptr);
@@ -349,10 +413,22 @@ extern "C" void app_main(void) {
     mqtt.registerHandler(b + "volume",      std::regex(b + "volume"),      handleVolume,      &app);
     mqtt.registerHandler(b + "say",         std::regex(b + "say"),         handleSay,         &app);
     mqtt.registerHandler(b + "play",        std::regex(b + "play"),        handlePlay,        &app);
+    mqtt.registerHandler(b + "listen",      std::regex(b + "listen"),      handleListen,      &app);
+    mqtt.registerHandler(b + "wake_debug",  std::regex(b + "wake_debug"),  handleWakeDebug,   &app);
     mqtt.registerHandler(b + "timer",       std::regex(b + "timer"),       handleTimer,       &app);
     mqtt.registerHandler(b + "restart",     std::regex(b + "restart"),     handleRestart,     &app);
     mqtt.registerHandler(b + "reprovision", std::regex(b + "reprovision"), handleReprovision, &app);
     mqtt.start();
+
+    // Started here, before the AFE allocates: 4 KB internal stacks are easy to
+    // find now and impossible once WakeNet10 has fragmented the heap.
+    {
+        TaskHandle_t otaH = nullptr, telH = nullptr;
+        xTaskCreate(otaVerifyTask, "ota_verify", 4096, nullptr, 4, &otaH);
+        xTaskCreate(telemetryTask, "telemetry", 4096, &app, 4, &telH);
+        if (!otaH) ESP_LOGE(TAG, "ota_verify task FAILED");
+        if (!telH) ESP_LOGE(TAG, "telemetry task FAILED - no status will be published");
+    }
 
     // Audio + voice: board mic path, then the STT uploader, then the esp-sr
     // wake/capture pipeline that feeds it.
@@ -421,6 +497,14 @@ extern "C" void app_main(void) {
     static VoicePipeline voice(settings, mqtt, stt);
     voice.start();
 
+    // wn_threshold (thousandths) applies live: set_wakenet_threshold() is a
+    // runtime call on the AFE. -1 leaves esp-sr's per-model value alone.
+    settings.onChange("wn_threshold", [] {
+        if (settings.wnThreshold >= 0) {
+            voice.setWakeThreshold(settings.wnThreshold / 1000.0f);
+        }
+    });
+
     static TtsClient tts(settings, mqtt);
     tts.start();
     app.tts = &tts;
@@ -433,16 +517,20 @@ extern "C" void app_main(void) {
     // tone cues and TTS, so requests serialise rather than collide.
     static PcmPlayer player(settings, mqtt);
     player.start();
+    s_prev_vprintf = esp_log_set_vprintf(logHook);
     app.player = &player;
+    app.voice = &voice;
 
     // Web server: /healthz, /reset, /set_hostname plus /firmware, /model,
     // /config, /config/reset, /say, /play.
     static WifiWebContext webctx(&wifi);
     static VoiceWebServer web(&webctx, settings, tts, player, voice);
+    if (s_internal_reserve) { heap_caps_free(s_internal_reserve); s_internal_reserve = nullptr; }
+    ESP_LOGI(TAG, "heap before web: internal=%u dma=%u psram=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     web.start();
-
-    xTaskCreate(otaVerifyTask, "ota_verify", 4096, nullptr, 4, nullptr);
-    xTaskCreate(telemetryTask, "telemetry", 4096, &app, 4, nullptr);
 
     ESP_LOGI(TAG, "ws-voice started");
 }

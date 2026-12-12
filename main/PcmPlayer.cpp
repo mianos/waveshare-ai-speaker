@@ -37,10 +37,32 @@ void PcmPlayer::start() {
         ESP_LOGE(TAG, "failed to create job queue");
         return;
     }
-    // Same shape as the TTS worker (HTTP client on a 6 KB stack, priority 4).
-    // Playback itself serialises on the board's play lock, so a cue and a
-    // "say" queued together just play back-to-back.
-    xTaskCreate(workerTrampoline, "pcmplay", 6144, this, 4, nullptr);
+    // Same shape as the TTS worker (HTTP client on a 6 KB stack, priority 4),
+    // but with the stack taken from PSRAM: internal RAM is what runs out first
+    // on this board (AFE + web server + TTS worker), and a plain xTaskCreate
+    // here failed silently once voice moved to wn10. The symptom was a mute
+    // device, not an error: the queue accepted jobs and nothing ever drained
+    // them, so every "play" was dropped with only a "queue full" warning while
+    // the flow still believed it had replied.
+    constexpr uint32_t kStackBytes = 6144;
+    static StaticTask_t s_tcb;
+    static StackType_t* s_stack = nullptr;
+    if (!s_stack) {
+        s_stack = (StackType_t*)heap_caps_malloc(kStackBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (s_stack) {
+        workerTask_ = xTaskCreateStaticPinnedToCore(workerTrampoline, "pcmplay",
+                                                    kStackBytes / sizeof(StackType_t), this,
+                                                    4, s_stack, &s_tcb, tskNO_AFFINITY);
+    }
+    if (!workerTask_) {
+        ESP_LOGE(TAG, "pcmplay task FAILED (psram stack %s, internal free %u) - "
+                      "'play' will queue and drop",
+                 s_stack ? "ok" : "missing",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    } else {
+        ESP_LOGI(TAG, "player ready (queue %d, psram stack)", (int)kQueueDepth);
+    }
 }
 
 bool PcmPlayer::play(const std::string& url) {
@@ -49,6 +71,13 @@ bool PcmPlayer::play(const std::string& url) {
     if (!queue_ || xQueueSend(queue_, &job, 0) != pdTRUE) {
         ESP_LOGW(TAG, "job queue full, dropping \"%.60s\"",
                  url.empty() ? "<play_url>" : url.c_str());
+        // Publish the drop: a silent player looks identical to a working one
+        // from the flow's side, which is how a day of mute replies went unnoticed.
+        JsonWrapper e;
+        e.AddItem("error", std::string(queue_ ? "queue_full" : "no_queue"));
+        if (!url.empty()) e.AddItem("url", url);
+        e.AddTime();
+        mqtt_.publish("tele/" + settings_.sensorName + "/playerror", e.ToString());
         delete job.url;
         return false;
     }

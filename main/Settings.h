@@ -48,12 +48,30 @@ struct Settings : SettingsBase {
     // alone" — only a non-negative value is applied to the AFE config, so an
     // untouched install behaves exactly as before this setting existed.
     // wakenet_mode: det_mode_t — 0=90% normal, 1=95% aggressive. The 2CH/3CH
-    // values (2-5) are legacy WakeNet8 modes: setting them on the WN9 model
+    // values (2-5) are legacy WakeNet8 modes: setting them on the WN10 model
     // made detection silently dead (observed on-device), so don't — the AFE
     // already fuses both mics into the one channel WakeNet scores. Default 1:
     // bias toward not missing wakes; false triggers are cheap because the STT
     // transcript filters them downstream.
     int wakenetMode      = 1;
+    // The wake word's own tail counts as speech, so a pause before the
+    // command would end the capture immediately. Nothing can stop before
+    // this long, which gives the speaker time to start.
+    int minCaptureMs     = 1500;
+
+    // How long after the wake blip to wait for the user to start speaking.
+    // The blip no longer counts as speech (see captureTask), so without this a
+    // quiet wake would hold the mic - and WakeNet off - until max_capture_ms.
+    int noSpeechMs       = 3000;
+    // End-of-utterance gate on the captured audio, in dBFS: a frame quieter
+    // than this counts as silence, and vad_silence_ms of that ends capture.
+    // Predictable, unlike WebRTC's VAD whose threshold esp-sr does not expose.
+    // -100 disables the gate and falls back to the WebRTC VAD.
+    int silenceDbfs      = -38;
+    // WakeNet detection threshold, thousandths (500 = 0.500, 999 = 0.999),
+    // -1 keeps esp-sr's own value for the model. Higher rejects more (fewer
+    // false wakes), lower catches more. Applied live, no reboot.
+    int wnThreshold      = -1;
     // vad_mode: vad_mode_t 0-4 (0=normal .. 4=very very very aggressive). A
     // *lower* mode reports speech more readily (good for a quiet/near-field
     // mic); higher rejects more as noise.
@@ -97,11 +115,15 @@ struct Settings : SettingsBase {
         field("tts_voice",    ttsVoice);
         field("play_url",     playUrl);
         field("vad_silence_ms", vadSilenceMs);
+        field("silence_dbfs",   silenceDbfs);
         field("max_capture_ms", maxCaptureMs);
+        field("min_capture_ms", minCaptureMs);
+        field("no_speech_ms",   noSpeechMs);
         field("publish_wake",   publishWakeEvent);
         field("play_tone",      playTone);
         field("speaker_volume", speakerVolume);
         field("wakenet_mode",      wakenetMode);
+        field("wn_threshold",      wnThreshold);
         field("vad_mode",          vadMode);
         field("agc_target_dbfs",   agcTargetDbfs);
         field("agc_compression_db", agcCompressionDb);

@@ -42,4 +42,5 @@ private:
     Settings&     settings_;
     MqttClient&   mqtt_;
     QueueHandle_t queue_ = nullptr;
+    TaskHandle_t  workerTask_ = nullptr;
 };

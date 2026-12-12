@@ -317,7 +317,17 @@ esp_err_t bsp_audio_stream_begin(void)
     if (s_play_lock) xSemaphoreTake(s_play_lock, portMAX_DELAY);
     Set_EXIO(SPK_PA_EXIO, 1);
     vTaskDelay(pdMS_TO_TICKS(10));
-    return ESP_OK;
+    // The amp swallows the first ~100 ms after enable while it biases up. Cue
+    // clips carry their own lead-in (README), but TTS starts speaking at sample
+    // 0, so clock out silence here to cover it.
+    static const int16_t kLeadIn[1600] = {0};  // 100 ms @ 16 kHz
+    esp_err_t ret = write_mono16_frames(kLeadIn, sizeof(kLeadIn) / sizeof(kLeadIn[0]));
+    if (ret != ESP_OK) {
+        // Callers skip bsp_audio_stream_end() when begin fails, so undo here.
+        Set_EXIO(SPK_PA_EXIO, 0);
+        if (s_play_lock) xSemaphoreGive(s_play_lock);
+    }
+    return ret;
 }
 
 esp_err_t bsp_audio_stream_write(const int16_t *pcm, size_t nsamples)

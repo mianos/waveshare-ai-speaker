@@ -1,7 +1,7 @@
 # ws-voice
 
 Voice control bridge for a **Waveshare ESP32-S3 audio board**. On the wakeword
-**"Hi, ESP"** (detected on-device by esp-sr / WakeNet9) it records the following
+**"Hi, ESP"** (detected on-device by esp-sr / WakeNet10) it records the following
 speech, POSTs it to a configurable Whisper-style speech-to-text server, and
 publishes the transcript to MQTT for Node-RED (or anything else) to act on.
 
@@ -20,6 +20,34 @@ whatever your STT model understands, not a fixed command list.
 Part of the mianos ESP family; shares the `wifimanager`, `mqttwrapper`,
 `settingsbase`, `webserver` and `jsonwrapper` components with `doorbell3`,
 `ldr3` and `atomecho` (pulled from `github.com/mianos/mianesp` at build time).
+
+## Voice stack — read this before touching versions
+
+**WakeNet10 is the intended model** (`wn10_hiesp`), not WakeNet9. `sdkconfig`
+sets `CONFIG_SR_WN_WN10_HIESP=y`, and the boot log should say
+`WAKENET10: ... wakenet10_tts4h12q8p1_hiesp`. A build that reports
+`wn9_hiesp` is the wrong stack even if it appears to work.
+
+The pins are not arbitrary; each one was bought with a crash:
+
+| Component     | Pin   | Why                                                            |
+|---------------|-------|----------------------------------------------------------------|
+| `espressif/esp-sr` | 2.5.4 | the only release that ships `wn10_hiesp`                  |
+| `espressif/esp-dl` | 3.3.12 | 3.3.16 asserts in `dl::module::LUT` at model load (TLSF `block_trim_free`) |
+| ESP-IDF       | 6.0.1 | 6.0.3 builds and boots fine, then the MQTT client breaks       |
+
+wn10 also enlarges the AFE's working set, which is why the memory layout is
+deliberate:
+
+- the voice tasks (`vp_tone`, `vp_detect`, `vp_feed`) run on **PSRAM stacks**
+  (`CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY`); when one fails to start the
+  symptom is `AFE: Ringbuffer of AFE is empty` from boot, not a crash;
+- 8 KB of internal RAM is reserved during boot and released immediately before
+  `httpd_start()` — without it the web server fails with `ESP_ERR_HTTPD_TASK`
+  (largest free internal block ~1920 bytes);
+- the telemetry and OTA tasks use **internal** stacks and are created before the
+  AFE: on PSRAM stacks they trip
+  `s_task_stack_is_sane_when_cache_frozen()` when the flash cache is disabled.
 
 ## Hardware
 
@@ -75,7 +103,7 @@ curl http://<ip>/config            # read current settings
 | `tts_url`      | `http://docker-host.mianos.com:8880/v1/audio/speech?sample_rate=16000` | FastKoko (Kokoro-FastAPI) speech endpoint for the `say` command |
 | `tts_voice`    | `af_heart`                  | default voice; overridable per `say` call      |
 | `play_url`     | `http://mqtt2.mianos.com/pcm/plucky.pcm` | default raw-PCM cue clip for the `play` command |
-| `wakenet_mode` | `1` (95%, aggressive)       | WakeNet sensitivity: `0`=90%, `1`=95%, `-1`=esp-sr's default. Do **not** use the 2CH/3CH values (`2`-`5`) — they are legacy WakeNet8 modes and make WN9 detection silently dead; the AFE already fuses both mics before WakeNet |
+| `wakenet_mode` | `1` (95%, aggressive)       | WakeNet sensitivity: `0`=90%, `1`=95%, `-1`=esp-sr's default. Do **not** use the 2CH/3CH values (`2`-`5`) — they are legacy WakeNet8 modes and make WN10 detection silently dead; the AFE already fuses both mics before WakeNet |
 | `vad_mode`     | `-1` (esp-sr default)       | VAD aggressiveness `0`-`4` (`0`=normal…`4`=very very very aggressive); *lower* reports speech more readily |
 | `agc_target_dbfs` | `-1` (esp-sr default, `3`) | AGC target envelope in -dBFS |
 | `agc_compression_db` | `-1` (esp-sr default, `9`) | AGC fixed digital compression gain, dB |
@@ -224,7 +252,7 @@ CI (`.gitlab-ci.yml`) runs those tests then builds the firmware under
 1. `bash test/host/run.sh` — wire builders pass.
 2. `./build.sh && idf.py -b 115200 flash monitor`; first boot provisions Wi-Fi
    via ESP-Touch v2.
-3. Say **"Hi, ESP"** (the phrase is fixed by the wn9_hiesp model —
+3. Say **"Hi, ESP"** (the phrase is fixed by the wn10_hiesp model —
    nothing else triggers it) → the RGB LED lights green, a short blip plays, the log shows
    the trigger, and `tele/wsvoice/wake` is published. The LED clears when
    capture ends.

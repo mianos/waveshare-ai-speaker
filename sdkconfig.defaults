@@ -23,19 +23,18 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x8000
 
-# esp-sr: WakeNet + VAD models live in the flash "model" partition. WakeNet9
-# "Hi, ESP" as the trigger — a real-speech-trained model, unlike the
-# synthetic-data *_tts models (the previous wn9_computer_tts missed far too
-# many wakes; STT on the same AFE stream was near-perfect, isolating the model
-# as the weak link). No on-device command recognition (MultiNet off) — we
-# stream the post-wake audio to a real STT server instead. WebRTC VAD (light,
-# no model) drives end-of-utterance detection.
+# esp-sr: WakeNet + VAD models live in the flash "model" partition.
+# WakeNet10 "Hi, ESP" is the intended model — this is the line that decides it,
+# so a clean configure keeps wn10 (esp-sr 2.5.4, see idf_component.yml) rather
+# than silently falling back to WakeNet9. No on-device command recognition
+# (MultiNet off): the post-wake audio goes to a real STT server. WebRTC VAD
+# (light, no model) drives end-of-utterance detection.
 # NOTE: changing the model means rewriting the "model" partition (srmodels.bin)
 # — the /firmware OTA endpoint only writes app slots; use POST /model (or
 # serial idf.py flash).
 CONFIG_MODEL_IN_FLASH=y
 CONFIG_AFE_INTERFACE_V1=y
-CONFIG_SR_WN_WN9_HIESP=y
+CONFIG_SR_WN_WN10_HIESP=y
 CONFIG_SR_MN_EN_NONE=y
 CONFIG_SR_MN_CN_NONE=y
 CONFIG_SR_VADN_WEBRTC=y
@@ -53,3 +52,14 @@ CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=n
 # C++: mianesp components use std::function / std::regex.
 CONFIG_COMPILER_CXX_EXCEPTIONS=y
 CONFIG_COMPILER_CXX_RTTI=y
+
+# The interrupt watchdog is raised from its 300 ms default: writing a 3 MB app
+# image (or the 6 MB model partition) over USB/OTA parks tasks long enough to
+# trip it, and a panic mid-write leaves a half-written slot.
+CONFIG_ESP_INT_WDT_TIMEOUT_MS=800
+
+# OTA/model uploads are fetched over HTTPS from caddy with a private CA. Without
+# the trusted-cert callback + cross-signed bundle the handshake fails and the
+# upload silently never starts.
+CONFIG_MBEDTLS_X509_TRUSTED_CERT_CALLBACK=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y

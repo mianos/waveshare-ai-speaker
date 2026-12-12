@@ -15,7 +15,7 @@
 namespace tonegen {
 
 // Sine peak, kept off the int16 rails so fades and the DAC don't clip.
-constexpr int16_t kDefaultAmplitude = 12000;
+constexpr int16_t kDefaultAmplitude = 300;
 
 // pi as a literal — M_PI is a GNU/POSIX extension, not ISO C++, so we don't
 // rely on <cmath> exposing it.
