@@ -457,11 +457,18 @@ void VoicePipeline::captureTask() {
                     for (int m = 0; m < micNum_; ++m) lvl[m] = miclevel::finishLevel(levelAccum_[m]);
                     xSemaphoreGive(levelMutex_);
 
-                    char line[160];
-                    int  off = 0;
-                    for (int m = 0; m < micNum_; ++m) {
-                        off += std::snprintf(line + off, sizeof(line) - off,
-                            "%smic%d rms=%.1fdB peak=%.1fdB", m ? "  " : "", m, lvl[m].rmsDb, lvl[m].peakDb);
+                    char   line[160] = {};
+                    size_t off = 0;
+                    for (int m = 0; m < micNum_ && off < sizeof line; ++m) {
+                        const int n = std::snprintf(line + off, sizeof line - off,
+                            "%smic%d rms=%.1fdB peak=%.1fdB", m ? "  " : "", m, lvl[m].rmsDb,
+                            lvl[m].peakDb);
+                        if (n <= 0) break;
+                        if (static_cast<size_t>(n) >= sizeof line - off) {
+                            off = sizeof line - 1;
+                            break;
+                        }
+                        off += static_cast<size_t>(n);
                     }
                     ESP_LOGI(TAG, "capture levels (%ums): %s", totalMs, line);
 
