@@ -34,7 +34,7 @@ The pins are not arbitrary; each one was bought with a crash:
 |---------------|-------|----------------------------------------------------------------|
 | `espressif/esp-sr` | 2.5.4 | the only release that ships `wn10_hiesp`                  |
 | `espressif/esp-dl` | 3.3.12 | 3.3.16 asserts in `dl::module::LUT` at model load (TLSF `block_trim_free`) |
-| ESP-IDF       | 6.0.1 | 6.0.3 builds and boots fine, then the MQTT client breaks       |
+| ESP-IDF       | 6.1.1 | 6.0.3 builds and boots fine, then the MQTT client breaks       |
 
 wn10 also enlarges the AFE's working set, which is why the memory layout is
 deliberate:
@@ -66,7 +66,7 @@ deliberate:
 
 ## Build & flash
 
-Requires ESP-IDF **v6.0.x**. `main/idf_component.yml` fetches the mianos
+Requires ESP-IDF **v6.1.x**. `main/idf_component.yml` fetches the mianos
 components over SSH (`git@github.com:mianos/mianesp.git`), so an SSH key with
 access to that repo must be available at build time.
 
@@ -245,7 +245,7 @@ bash test/host/run.sh
 ```
 
 CI (`.gitlab-ci.yml`) runs those tests then builds the firmware under
-`espressif/idf:release-v6.0`.
+`espressif/idf:release-v6.1`.
 
 ## Verifying end to end
 
