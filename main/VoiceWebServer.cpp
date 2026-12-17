@@ -67,7 +67,7 @@ esp_err_t VoiceWebServer::start() {
         httpd_method_t method;
         esp_err_t (*handler)(httpd_req_t*);
     };
-    const std::array<Route, 11> routes = {{
+    const std::array<Route, 12> routes = {{
         {"/firmware",     HTTP_POST, firmware_post_handler},
         {"/firmware",     HTTP_GET,  firmware_get_handler},
         {"/model",        HTTP_POST, model_post_handler},
@@ -79,6 +79,7 @@ esp_err_t VoiceWebServer::start() {
         {"/play",         HTTP_POST, play_post_handler},
         {"/volume",       HTTP_GET,  volume_get_handler},
         {"/volume",       HTTP_POST, volume_post_handler},
+        {"/log",          HTTP_GET,  log_get_handler},
     }};
 
     for (const Route& route : routes) {
@@ -96,6 +97,16 @@ esp_err_t VoiceWebServer::start() {
         }
     }
     return ESP_OK;
+}
+
+// GET /log — the last lines from the tags that matter, newest last. Read it
+// right after a command that "did nothing": it is where the STT/playback
+// failures show up when the archive only saw silence.
+extern std::string logRingDump();
+esp_err_t VoiceWebServer::log_get_handler(httpd_req_t* req) {
+    const std::string body = logRingDump();
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_send(req, body.c_str(), body.size());
 }
 
 void VoiceWebServer::populate_healthz_fields(WebContext*, JsonWrapper& json) {

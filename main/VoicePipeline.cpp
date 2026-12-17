@@ -1,5 +1,7 @@
 #include "VoicePipeline.h"
 
+#include "Led.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
@@ -310,6 +312,7 @@ void VoicePipeline::captureTask() {
 
     esp_task_wdt_add(NULL);
     for (;;) {
+        ledTick();  // clears a "thinking" light whose reply never came
         afe_fetch_result_t* res = s_afe->fetch(s_afe_data);
         if (!res || res->ret_value == ESP_FAIL) {
             ESP_LOGE(TAG, "AFE fetch error");
@@ -325,10 +328,12 @@ void VoicePipeline::captureTask() {
             (res->raw_data_channels > 1 && res->wakeup_state == WAKENET_CHANNEL_VERIFIED);
 
         // A queued listen window (ask-again) starts a capture with no wake word.
+        bool withoutWakeWord = false;
         if (!capturing && forceListen_ &&
             (int32_t)(xTaskGetTickCount() - forceListenAt_) >= 0) {
             forceListen_ = false;
             woke = true;
+            withoutWakeWord = true;
             ESP_LOGI(TAG, "listen window open (no wake word)");
         }
 
@@ -349,7 +354,9 @@ void VoicePipeline::captureTask() {
             speechMs = 0;
             s_afe->disable_wakenet(s_afe_data);  // don't re-trigger mid-utterance
             ESP_LOGI(TAG, "wake: capturing");
-            bsp_led_set(0, 40, 0);  // green while listening/capturing
+            // Green: wake word heard. Amber: a listen window is already open
+            // (the ask-again prompt), so talking without "Hi ESP" works.
+            ledListening(withoutWakeWord);
 
             if (settings_.micLevelLog) {
                 xSemaphoreTake(levelMutex_, portMAX_DELAY);
@@ -430,7 +437,7 @@ void VoicePipeline::captureTask() {
             if (stop) {
                 capturing = false;
                 s_afe->enable_wakenet(s_afe_data);  // re-arm
-                bsp_led_set(0, 0, 0);  // off when capture ends
+                ledIdle();  // until we know whether this one is going to STT
 
                 // What the room and the speaker actually sounded like. The SDK
                 // exposes no level metric (data_volume is never written in this
@@ -489,6 +496,7 @@ void VoicePipeline::captureTask() {
                 if (sawSpeech && capSamples > 0) {
                     const uint32_t capMs = (uint32_t)capSamples / kSamplesPerMs;
                     ESP_LOGI(TAG, "captured %ums (%zu samples), sending to STT", capMs, capSamples);
+                    ledThinking();  // STT + the reply round trip, usually 2-4 s
                     stt_.submit(cap, capSamples, kSampleRate, capMs);  // takes ownership
                     cap = nullptr;
                 } else {

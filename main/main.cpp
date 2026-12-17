@@ -84,6 +84,56 @@ static const char* TAG = "wsvoice";
 extern volatile float    g_wakeProb;
 extern volatile uint32_t g_wakeProbTick;
 
+// --- Log ring ---------------------------------------------------------------
+// The USB console is not always attached, and a failure on the voice path
+// ("captured, transcribed, but the flow never heard it") leaves nothing behind
+// that can be inspected afterwards. Keep the last lines that matter and serve
+// them from GET /log so the device can explain itself after the fact.
+static constexpr int kLogRingLines = 24;
+static char   s_logRing[kLogRingLines][176];
+static int    s_logNext = 0;
+static int    s_logFilled = 0;
+static portMUX_TYPE s_logMux = portMUX_INITIALIZER_UNLOCKED;
+
+static bool logLineWanted(const char* line) {
+    if (line[0] == 'E' || line[0] == 'W') return true;   // every warning/error
+    const char* tag = strstr(line, ") ");                // "I (1234) tag: msg"
+    if (tag == nullptr) return false;
+    tag += 2;
+    static const char* kTags[] = {"stt", "pcmplay", "voice", "tts", "wakenet"};
+    for (const char* t : kTags) {
+        const size_t n = strlen(t);
+        if (strncmp(tag, t, n) == 0 && tag[n] == ':') return true;
+    }
+    return false;
+}
+
+static void logRingAdd(const char* line) {
+    if (!logLineWanted(line)) return;
+    portENTER_CRITICAL(&s_logMux);
+    char* dst = s_logRing[s_logNext];
+    strncpy(dst, line, sizeof(s_logRing[0]) - 1);
+    dst[sizeof(s_logRing[0]) - 1] = 0;
+    s_logNext = (s_logNext + 1) % kLogRingLines;
+    if (s_logFilled < kLogRingLines) s_logFilled++;
+    portEXIT_CRITICAL(&s_logMux);
+}
+
+std::string logRingDump() {
+    static char snap[kLogRingLines][176];
+    int n = 0;
+    portENTER_CRITICAL(&s_logMux);
+    n = s_logFilled;
+    for (int i = 0; i < n; ++i) {
+        const int idx = (s_logNext - n + i + kLogRingLines * 2) % kLogRingLines;
+        memcpy(snap[i], s_logRing[idx], sizeof(snap[0]));
+    }
+    portEXIT_CRITICAL(&s_logMux);
+    std::string out;
+    for (int i = 0; i < n; ++i) { out += snap[i]; out += '\n'; }
+    return out;
+}
+
 namespace {
 
 // Signalled once on the first STA IP; drives the "connected" tone.
@@ -225,6 +275,7 @@ static int logHook(const char* fmt, va_list args) {
     va_copy(copy, args);
     vsnprintf(buf, sizeof(buf), fmt, copy);
     va_end(copy);
+    logRingAdd(buf);
     const char* hit = strstr(buf, "detected, prob:");
     if (hit != nullptr) {
         g_wakeProb = strtof(hit + strlen("detected, prob:"), nullptr);

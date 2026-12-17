@@ -49,7 +49,12 @@ void SttClient::start() {
     }
     // 6 KB stack: HTTP client + cJSON parse. STT does not touch the audio path,
     // so a modest priority is fine.
-    xTaskCreate(workerTrampoline, "stt", 6144, this, 4, nullptr);
+    if (xTaskCreate(workerTrampoline, "stt", 6144, this, 4, nullptr) != pdPASS) {
+        // Same shape of failure as pcmplay had: the queue takes jobs and
+        // nothing ever uploads them, so the transcript is lost without a trace.
+        ESP_LOGE(TAG, "stt task FAILED (internal free %u) - captures will be dropped",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    }
 }
 
 bool SttClient::submit(int16_t* pcm, size_t samples, uint32_t sample_rate, uint32_t capture_ms) {

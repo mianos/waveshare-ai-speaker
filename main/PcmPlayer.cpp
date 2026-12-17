@@ -1,5 +1,7 @@
 #include "PcmPlayer.h"
 
+#include "Led.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -224,7 +226,9 @@ void PcmPlayer::process(const PlayJob& job) {
 
     // One-shot playback: amp enable, write, DMA drain and the play lock are
     // all handled inside (see bsp_audio_play_mono16). Blocks for the clip.
+    ledSpeaking(true);  // same indication as TTS: audio is playing
     esp_err_t playRet = bsp_audio_play_mono16(reinterpret_cast<int16_t*>(buf), samples);
+    ledSpeaking(false);
     heap_caps_free(buf);
 
     const uint32_t audioMs = (uint32_t)(samples / 16);  // 16 samples/ms at 16 kHz

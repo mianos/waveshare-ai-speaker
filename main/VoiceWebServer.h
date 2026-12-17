@@ -43,6 +43,7 @@ private:
     static esp_err_t model_post_handler(httpd_req_t* req);
     static esp_err_t model_get_handler(httpd_req_t* req);
     static esp_err_t config_get_handler(httpd_req_t* req);
+    static esp_err_t log_get_handler(httpd_req_t* req);
     static esp_err_t config_post_handler(httpd_req_t* req);
     static esp_err_t config_reset_post_handler(httpd_req_t* req);
     static esp_err_t say_post_handler(httpd_req_t* req);

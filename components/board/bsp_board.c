@@ -386,6 +386,22 @@ esp_err_t bsp_led_init(void)
     return ESP_OK;
 }
 
+int bsp_led_count(void)
+{
+    return s_led ? LED_COUNT : 0;
+}
+
+void bsp_led_set_pixel(int idx, uint8_t r, uint8_t g, uint8_t b)
+{
+    if (!s_led || idx < 0 || idx >= LED_COUNT) return;
+    led_strip_set_pixel(s_led, idx, r, g, b);
+}
+
+void bsp_led_show(void)
+{
+    if (s_led) led_strip_refresh(s_led);
+}
+
 void bsp_led_set(uint8_t r, uint8_t g, uint8_t b)
 {
     if (!s_led) return;

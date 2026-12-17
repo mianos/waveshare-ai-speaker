@@ -1,5 +1,7 @@
 #include "TtsClient.h"
 
+#include "Led.h"
+
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -187,6 +189,8 @@ void TtsClient::process(const TtsJob& job) {
     size_t totalBytes = 0;
     bool   playFailed = false;
 
+    if (canPlay) ledSpeaking(true);   // owns the strip until the stream ends
+
     for (;;) {
         if (totalBytes >= kMaxStreamBytes) {
             ESP_LOGW(TAG, "TTS stream exceeded %zu bytes (%us backstop); stopping",
@@ -221,7 +225,7 @@ void TtsClient::process(const TtsJob& job) {
     esp_http_client_cleanup(client);
     if (canPlay) {
         bsp_audio_stream_end();
-        bsp_led_set(0, 0, 0);
+        ledSpeaking(false);
     }
 
     const uint32_t ttsMs   = (uint32_t)((esp_timer_get_time() - t0) / 1000);

@@ -72,6 +72,14 @@ esp_err_t bsp_led_init(void);
 // was not brought up. Safe to call from any task.
 void bsp_led_set(uint8_t r, uint8_t g, uint8_t b);
 
+// Per-pixel form of the above, for indicators that move along the strip (the
+// "thinking" chase). Write every pixel you care about, then call bsp_led_show()
+// once: each refresh is a bit-banged RMT transfer, so refreshing per pixel
+// flickers and wastes ~90 us a pixel.
+int  bsp_led_count(void);
+void bsp_led_set_pixel(int idx, uint8_t r, uint8_t g, uint8_t b);
+void bsp_led_show(void);
+
 // Read one AFE feed chunk of interleaved microphone audio into `buffer`.
 // buffer_len is in bytes and must be a whole number of frames
 // (sizeof(int16_t) * esp_get_feed_channel()). Pass is_get_raw_channel=true to
