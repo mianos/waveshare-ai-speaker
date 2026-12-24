@@ -67,10 +67,26 @@ void TtsClient::start() {
         ESP_LOGE(TAG, "failed to create job queue");
         return;
     }
-    // 6 KB stack: HTTP client + cJSON, same as SttClient. Runs at the same
-    // priority; TTS and STT never fire on the same utterance so contention is
-    // not a concern.
-    xTaskCreate(workerTrampoline, "tts", 6144, this, 4, nullptr);
+    // 6 KB stack: HTTP client + cJSON, same as SttClient. Take it from PSRAM
+    // for the same reason as the player/STT: internal RAM is what runs out
+    // first here, and TTS is created after the AFE (the safe PSRAM-stack point).
+    constexpr uint32_t kStackBytes = 6144;
+    static StaticTask_t s_tcb;
+    static StackType_t* s_stack = nullptr;
+    if (!s_stack) {
+        s_stack = (StackType_t*)heap_caps_malloc(kStackBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    TaskHandle_t worker = nullptr;
+    if (s_stack) {
+        worker = xTaskCreateStaticPinnedToCore(workerTrampoline, "tts",
+                                               kStackBytes / sizeof(StackType_t), this,
+                                               4, s_stack, &s_tcb, tskNO_AFFINITY);
+    }
+    if (!worker) {
+        ESP_LOGE(TAG, "tts task FAILED (psram stack %s, internal free %u) - 'say' will queue and drop",
+                 s_stack ? "ok" : "missing",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    }
 }
 
 bool TtsClient::speak(const std::string& text, const std::string& voice) {

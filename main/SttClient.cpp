@@ -47,12 +47,28 @@ void SttClient::start() {
         ESP_LOGE(TAG, "failed to create job queue");
         return;
     }
-    // 6 KB stack: HTTP client + cJSON parse. STT does not touch the audio path,
-    // so a modest priority is fine.
-    if (xTaskCreate(workerTrampoline, "stt", 6144, this, 4, nullptr) != pdPASS) {
+    // 6 KB stack: HTTP client + cJSON parse. Like the player and voice tasks,
+    // take it from PSRAM: internal RAM is the scarce resource on this board and
+    // the STT upload is exactly what needs it for lwIP buffers. This task is
+    // started after the AFE (see app_main), which is the safe point for PSRAM
+    // stacks on this board.
+    constexpr uint32_t kStackBytes = 6144;
+    static StaticTask_t s_tcb;
+    static StackType_t* s_stack = nullptr;
+    if (!s_stack) {
+        s_stack = (StackType_t*)heap_caps_malloc(kStackBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    TaskHandle_t worker = nullptr;
+    if (s_stack) {
+        worker = xTaskCreateStaticPinnedToCore(workerTrampoline, "stt",
+                                               kStackBytes / sizeof(StackType_t), this,
+                                               4, s_stack, &s_tcb, tskNO_AFFINITY);
+    }
+    if (!worker) {
         // Same shape of failure as pcmplay had: the queue takes jobs and
         // nothing ever uploads them, so the transcript is lost without a trace.
-        ESP_LOGE(TAG, "stt task FAILED (internal free %u) - captures will be dropped",
+        ESP_LOGE(TAG, "stt task FAILED (psram stack %s, internal free %u) - captures will be dropped",
+                 s_stack ? "ok" : "missing",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     }
 }

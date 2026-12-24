@@ -42,6 +42,12 @@ deliberate:
 - the voice tasks (`vp_tone`, `vp_detect`, `vp_feed`) run on **PSRAM stacks**
   (`CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY`); when one fails to start the
   symptom is `AFE: Ringbuffer of AFE is empty` from boot, not a crash;
+- the STT and TTS HTTP workers also run on **PSRAM stacks**, created after
+  the AFE. The player already did; these two 6 KB internal stacks were the last
+  large task stacks left on internal RAM;
+- `webserver` and `wifiwebserver` are vendored under `components/` so their
+  async worker pool is capped at 2. Each worker is a 4 KB internal stack, and
+  the stock pool of 5 is a large, mostly-idle internal-RAM sink;
 - 8 KB of internal RAM is reserved during boot and released immediately before
   `httpd_start()` — without it the web server fails with `ESP_ERR_HTTPD_TASK`
   (largest free internal block ~1920 bytes);
@@ -51,8 +57,8 @@ deliberate:
 
 ## Hardware
 
-- **ESP32-S3**, **16 MB flash**, **Octal PSRAM @80 MHz** (required — esp-sr's AFE
-  and the capture buffer live in PSRAM).
+- **ESP32-S3** (512 KB internal SRAM), **16 MB flash**, **8 MB octal PSRAM
+  @80 MHz** (required — esp-sr's AFE and the capture buffer live in PSRAM).
 - **ES7210** 4-mic ADC on I²C (SDA 11 / SCL 10) + I²S_NUM_1 (MCLK 12, BCLK 13,
   WS 14, DIN 15). **ES8311** speaker DAC on the same shared I²S bus (DOUT 16),
   used for tone cues and TTS playback. The SD card on the board is unused.
@@ -219,6 +225,9 @@ Telemetry (`tele/<name>/…`):
 | `playerror` | `{"error":…, …}` (unset URL, HTTP error, too large, empty, speaker unavailable) |
 | `init`      | version / build / ip, once on connect          |
 | `status`    | uptime, heap, psram every 60 s                  |
+
+`GET /healthz` also reports `internal_free` and `internal_largest` (the largest
+contiguous internal block) alongside `heap_free` and `psram_free`.
 
 ## Web endpoints
 

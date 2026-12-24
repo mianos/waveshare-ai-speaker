@@ -9,6 +9,7 @@
 #include "esp_rom_crc.h"
 
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -115,6 +116,9 @@ void VoiceWebServer::populate_healthz_fields(WebContext*, JsonWrapper& json) {
     json.AddItem("version",   std::string(desc->version));
     json.AddItem("partition", std::string(running->label));
     json.AddItem("heap_free", static_cast<int>(esp_get_free_heap_size()));
+    json.AddItem("internal_free",   static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    json.AddItem("internal_largest", static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+    json.AddItem("psram_free",    static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
     json.AddItem("voice",     std::string(voice_.startedOk() ? "running" : "disabled"));
     json.AddItem("wakeword_model", std::string(voice_.wakeModel()));
 }

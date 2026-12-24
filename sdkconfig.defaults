@@ -13,6 +13,10 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
+# NOTE: CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP was tested and left off. It moved
+# ~620 KB of network buffers into PSRAM but added little internal headroom, and
+# the first MQTT DNS lookup then failed every boot (reconnect ~24 s instead of
+# ~10 s). The STT/TTS PSRAM stacks and the 2-worker cap are the actual wins.
 
 # AFE runs in real time; keep both cores at full clock.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

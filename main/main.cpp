@@ -547,9 +547,11 @@ extern "C" void app_main(void) {
     });
 
     static SttClient stt(settings, mqtt);
-    stt.start();
     static VoicePipeline voice(settings, mqtt, stt);
     voice.start();
+    // STT's stack lives in PSRAM; start it after the AFE, which is the safe
+    // point for external-memory task stacks on this board.
+    stt.start();
 
     // wn_threshold (thousandths) applies live: set_wakenet_threshold() is a
     // runtime call on the AFE. -1 leaves esp-sr's per-model value alone.

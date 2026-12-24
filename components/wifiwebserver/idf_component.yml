@@ -1,0 +1,12 @@
+name: "wifiwebserver"
+version: "0.0.1"
+description: "WebServer plus the WiFi management endpoints (/reset, /set_hostname)"
+dependencies:
+  wifimanager:
+    git: https://github.com/mianos/mianesp.git
+    path: components/wifimanager
+    version: main
+  jsonwrapper:
+    git: https://github.com/mianos/mianesp.git
+    path: components/jsonwrapper
+    version: main
