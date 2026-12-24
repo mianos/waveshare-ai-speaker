@@ -89,7 +89,7 @@ extern volatile uint32_t g_wakeProbTick;
 // ("captured, transcribed, but the flow never heard it") leaves nothing behind
 // that can be inspected afterwards. Keep the last lines that matter and serve
 // them from GET /log so the device can explain itself after the fact.
-static constexpr int kLogRingLines = 24;
+static constexpr int kLogRingLines = 8;
 static char   s_logRing[kLogRingLines][176];
 static int    s_logNext = 0;
 static int    s_logFilled = 0;
@@ -120,17 +120,20 @@ static void logRingAdd(const char* line) {
 }
 
 std::string logRingDump() {
-    static char snap[kLogRingLines][176];
-    int n = 0;
+    // Build the response in one pre-reserved string while holding the ring
+    // lock. A second static [lines][176] snapshot doubled the RAM cost of this
+    // diagnostic (8.4 KB of internal RAM for 24 lines); that memory is needed
+    // for the lwIP STT upload buffers.
+    std::string out;
+    out.reserve(static_cast<size_t>(kLogRingLines) * 176);
     portENTER_CRITICAL(&s_logMux);
-    n = s_logFilled;
+    const int n = s_logFilled;
     for (int i = 0; i < n; ++i) {
         const int idx = (s_logNext - n + i + kLogRingLines * 2) % kLogRingLines;
-        memcpy(snap[i], s_logRing[idx], sizeof(snap[0]));
+        out += s_logRing[idx];
+        out += '\n';
     }
     portEXIT_CRITICAL(&s_logMux);
-    std::string out;
-    for (int i = 0; i < n; ++i) { out += snap[i]; out += '\n'; }
     return out;
 }
 

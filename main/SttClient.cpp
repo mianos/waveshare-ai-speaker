@@ -21,7 +21,7 @@ constexpr const char* TAG = "stt";
 constexpr const char* kBoundary = "----wsvoiceFormBoundary8x9Kq2mLp";
 
 constexpr int    kHttpTimeoutMs   = 15000;  // STT inference can be slow
-constexpr size_t kWriteChunk      = 4096;   // PCM streamed in these slices
+constexpr size_t kWriteChunk      = 1024;   // PCM streamed in these slices (one TCP segment)
 constexpr size_t kMaxResponseBytes = 8192;  // transcript JSON is tiny
 constexpr int    kQueueDepth       = 2;
 
