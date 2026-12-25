@@ -207,6 +207,41 @@ void TtsClient::process(const TtsJob& job) {
 
     if (canPlay) ledSpeaking(true);   // owns the strip until the stream ends
 
+    // Fetch a short cushion before writing the first sample. The TTS endpoint
+    // can deliver the PCM in uneven bursts; feeding the I2S DMA directly from
+    // HTTP made longer replies (time/weather) choppy. 500 ms in PSRAM keeps
+    // the DAC fed while the next chunk is in flight. Short replies simply hit
+    // EOF here and play normally.
+    constexpr size_t kPrebufferBytes = 16000;  // 500 ms @ 16 kHz mono 16-bit
+    uint8_t* prebuf = (uint8_t*)heap_caps_malloc(kPrebufferBytes,
+                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (prebuf) {
+        size_t preLen = 0;
+        while (preLen < kPrebufferBytes) {
+            int r = esp_http_client_read(client,
+                                         reinterpret_cast<char*>(prebuf) + preLen,
+                                         (int)(kPrebufferBytes - preLen));
+            if (r <= 0) break;
+            preLen += (size_t)r;
+        }
+        if (preLen > 0) {
+            const size_t preSamples = preLen / sizeof(int16_t);
+            if (canPlay && preSamples > 0 && !playFailed) {
+                esp_err_t preRet = bsp_audio_stream_write(
+                    reinterpret_cast<const int16_t*>(prebuf), preSamples);
+                if (preRet != ESP_OK) {
+                    ESP_LOGW(TAG, "TTS prebuffer write failed: %s", esp_err_to_name(preRet));
+                    playFailed = true;
+                }
+            }
+            const size_t preUsed = preSamples * sizeof(int16_t);
+            if (preLen > preUsed) carry = preLen - preUsed;  // odd trailing byte
+            if (carry) buf[0] = prebuf[preUsed];
+            totalBytes = preLen;
+        }
+        heap_caps_free(prebuf);
+    }
+
     for (;;) {
         if (totalBytes >= kMaxStreamBytes) {
             ESP_LOGW(TAG, "TTS stream exceeded %zu bytes (%us backstop); stopping",

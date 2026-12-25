@@ -294,7 +294,15 @@ esp_err_t bsp_audio_play_mono16(const int16_t *pcm, size_t nsamples)
     Set_EXIO(SPK_PA_EXIO, 1);
     vTaskDelay(pdMS_TO_TICKS(10));
 
-    esp_err_t ret = write_mono16_frames(pcm, nsamples);
+    // The amp swallows the first ~100 ms while it biases up. TTS adds this
+    // lead-in in bsp_audio_stream_begin(), but one-shot cue clips (the
+    // pre-rendered "Missed that." etc.) start at sample 0, so the first word
+    // was being cut off. Give every one-shot clip the same lead-in.
+    static const int16_t kLeadIn[1600] = {0};  // 100 ms @ 16 kHz
+    esp_err_t ret = write_mono16_frames(kLeadIn, sizeof(kLeadIn) / sizeof(kLeadIn[0]));
+    if (ret == ESP_OK) {
+        ret = write_mono16_frames(pcm, nsamples);
+    }
 
     // esp_codec_dev_write only queues into the I2S DMA; the samples still need to
     // clock out. Wait for that to drain before cutting the amp, or short clips
