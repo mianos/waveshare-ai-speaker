@@ -49,10 +49,11 @@ protected:
 private:
     static constexpr int ASYNC_WORKER_TASK_PRIORITY = 5;
     static constexpr int ASYNC_WORKER_TASK_STACK_SIZE = 4096;
-    // Two workers are enough for the handful of config/OTA endpoints this
-    // device serves. Each worker costs a 4 KB internal-RAM stack, and this
-    // board is internal-RAM constrained (the voice/STT path needs that RAM).
-    static constexpr int MAX_ASYNC_REQUESTS = 2;
+    // ws-voice has no async request handlers: submit_async_req() is never
+    // called anywhere in the firmware. The worker pool is therefore off; it
+    // was five idle 4 KB internal stacks and is now zero. (The HTTP server
+    // keeps its own independent socket pool in start().)
+    static constexpr int MAX_ASYNC_REQUESTS = 0;
 
     using httpd_req_handler_t = esp_err_t (*)(httpd_req_t* req);
 
@@ -63,7 +64,7 @@ private:
 
     static QueueHandle_t async_req_queue;
     static SemaphoreHandle_t worker_ready_count;
-    static TaskHandle_t worker_handles[MAX_ASYNC_REQUESTS];
+    static TaskHandle_t worker_handles[MAX_ASYNC_REQUESTS > 0 ? MAX_ASYNC_REQUESTS : 1];
 
     static void async_req_worker_task(void* arg);
     static bool is_on_async_worker_thread();

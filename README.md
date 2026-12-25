@@ -45,9 +45,10 @@ deliberate:
 - the STT and TTS HTTP workers also run on **PSRAM stacks**, created after
   the AFE. The player already did; these two 6 KB internal stacks were the last
   large task stacks left on internal RAM;
-- `webserver` and `wifiwebserver` are vendored under `components/` so their
-  async worker pool is capped at 2. Each worker is a 4 KB internal stack, and
-  the stock pool of 5 is a large, mostly-idle internal-RAM sink;
+- `webserver` and `wifiwebserver` are vendored under `components/`; the async
+  worker pool is disabled (0 workers). ws-voice never calls
+  `submit_async_req`, so the stock pool of 5 was only idle 4 KB internal
+  stacks. The HTTP server keeps an independent 4-socket pool;
 - 8 KB of internal RAM is reserved during boot and released immediately before
   `httpd_start()` — without it the web server fails with `ESP_ERR_HTTPD_TASK`
   (largest free internal block ~1920 bytes);

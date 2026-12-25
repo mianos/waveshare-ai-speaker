@@ -14,7 +14,7 @@ static const char* TAG = "WebServer";
 
 QueueHandle_t WebServer::async_req_queue = nullptr;
 SemaphoreHandle_t WebServer::worker_ready_count = nullptr;
-TaskHandle_t WebServer::worker_handles[WebServer::MAX_ASYNC_REQUESTS] = {nullptr};
+TaskHandle_t WebServer::worker_handles[WebServer::MAX_ASYNC_REQUESTS > 0 ? WebServer::MAX_ASYNC_REQUESTS : 1] = {nullptr};
 
 WebServer::WebServer(WebContext* context)
     : server(nullptr),
@@ -30,7 +30,10 @@ esp_err_t WebServer::start() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
     config.server_port = 80;
-    config.max_open_sockets = MAX_ASYNC_REQUESTS + 1;
+    // Keep sockets for browser/config/OTA clients independent of the async
+    // worker pool. lwIP has 10 sockets in total; 4 here leaves room for MQTT
+    // and transient STT/TTS/player HTTP requests.
+    config.max_open_sockets = 4;
     // Default is 8. The table holds /healthz plus every route a derived server
     // adds, and esp32p4-ntp registers sixteen of them (its /firmware POST is the
     // last): at 16 the table was exactly full, registration of that last route
@@ -91,6 +94,9 @@ void WebServer::register_routes() {
 }
 
 void WebServer::start_async_req_workers() {
+    if (MAX_ASYNC_REQUESTS <= 0) {
+        return;
+    }
     worker_ready_count = xSemaphoreCreateCounting(MAX_ASYNC_REQUESTS, 0);
     if (!worker_ready_count) {
         ESP_LOGE(TAG, "Failed to create counting semaphore");
@@ -148,6 +154,9 @@ bool WebServer::is_on_async_worker_thread() {
 }
 
 esp_err_t WebServer::submit_async_req(httpd_req_t* req, httpd_req_handler_t handler) {
+    if (MAX_ASYNC_REQUESTS <= 0 || !worker_ready_count) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     httpd_req_t* copied = nullptr;
     esp_err_t error = httpd_req_async_handler_begin(req, &copied);
     if (error != ESP_OK) {
