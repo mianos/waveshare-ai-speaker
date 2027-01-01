@@ -77,11 +77,15 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 #     internal RAM in practice.
 #   - The TCP send/window defaults are per connection (HTTP server + MQTT);
 #     4 KB is enough for MQTT and the STT/TTS/play streams.
-#   - MQTT buffers and mbedTLS's large TLS allocations can live in PSRAM.
-#     The MQTT *task stack* stays internal: moving it made the first
-#     getaddrinfo()/DNS lookup fail on every boot (reconnect ~28 s instead of
-#     ~12 s), so it is not worth the ~6 KB.
+#   - MQTT buffers, its task stack, and mbedTLS's large TLS allocations can
+#     live in PSRAM. The task stack is being retried with IPv6 and enterprise
+#     Wi-Fi removed; if the first DNS lookup regresses again, revert it.
+#   - This is an IPv4-only LAN (no IPv6 anywhere) and Wi-Fi is WPA2-PSK, not
+#     802.1X/enterprise. SoftAP support stays for ESP-Touch reprovisioning.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=4096
 CONFIG_LWIP_TCP_WND_DEFAULT=4096
 CONFIG_MQTT_BUFFERS_ON_EXTERNAL_MEMORY=y
+CONFIG_MQTT_TASK_STACK_ON_EXTERNAL_MEMORY=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# CONFIG_LWIP_IPV6 is not set
+# CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT is not set

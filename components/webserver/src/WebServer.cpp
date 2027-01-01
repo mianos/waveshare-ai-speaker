@@ -244,23 +244,15 @@ bool WebServer::readJsonBody(httpd_req_t* req, JsonWrapper& out, size_t maxBytes
 }
 
 std::string WebServer::callerAddress(httpd_req_t* req) {
-    struct sockaddr_in6 addr = {};
+    struct sockaddr_in addr = {};
     socklen_t len = sizeof(addr);
     if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<struct sockaddr*>(&addr), &len) != 0) {
         return "?";
     }
-    char buf[INET6_ADDRSTRLEN] = {};
-    if (addr.sin6_family == AF_INET) {
-        inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in*>(&addr)->sin_addr, buf, sizeof(buf));
-        return buf;
-    }
-    inet_ntop(AF_INET6, &addr.sin6_addr, buf, sizeof(buf));
-    std::string s(buf);
-    // The server socket is dual-stack, so IPv4 peers arrive v4-mapped.
-    for (const char* prefix : {"::FFFF:", "::ffff:"}) {
-        if (s.rfind(prefix, 0) == 0) return s.substr(7);
-    }
-    return s;
+    if (addr.sin_family != AF_INET) return "?";
+    char buf[INET_ADDRSTRLEN] = {};
+    if (!inet_ntop(AF_INET, &addr.sin_addr, buf, sizeof(buf))) return "?";
+    return buf;
 }
 
 esp_err_t WebServer::healthz_handler(httpd_req_t* req) {
