@@ -281,6 +281,22 @@ static esp_err_t write_mono16_frames(const int16_t *pcm, size_t nsamples)
     return ret;
 }
 
+// The ES8311 amp needs ~100 ms to bias up after SPK_PA_EXIO goes high. Feed
+// silence in small chunks rather than holding a 1600-sample array in RAM:
+// internal RAM is tight and the WakeNet model init fails without enough of it.
+static esp_err_t write_amp_lead_in(void)
+{
+    static const int16_t kZero[256] = {0};
+    size_t remaining = 1600;  // 100 ms @ 16 kHz
+    while (remaining > 0) {
+        size_t n = remaining > 256 ? 256 : remaining;
+        esp_err_t ret = write_mono16_frames(kZero, n);
+        if (ret != ESP_OK) return ret;
+        remaining -= n;
+    }
+    return ESP_OK;
+}
+
 esp_err_t bsp_audio_play_mono16(const int16_t *pcm, size_t nsamples)
 {
     if (!play_dev) return ESP_ERR_INVALID_STATE;
@@ -298,8 +314,7 @@ esp_err_t bsp_audio_play_mono16(const int16_t *pcm, size_t nsamples)
     // lead-in in bsp_audio_stream_begin(), but one-shot cue clips (the
     // pre-rendered "Missed that." etc.) start at sample 0, so the first word
     // was being cut off. Give every one-shot clip the same lead-in.
-    static const int16_t kLeadIn[1600] = {0};  // 100 ms @ 16 kHz
-    esp_err_t ret = write_mono16_frames(kLeadIn, sizeof(kLeadIn) / sizeof(kLeadIn[0]));
+    esp_err_t ret = write_amp_lead_in();
     if (ret == ESP_OK) {
         ret = write_mono16_frames(pcm, nsamples);
     }
@@ -328,8 +343,7 @@ esp_err_t bsp_audio_stream_begin(void)
     // The amp swallows the first ~100 ms after enable while it biases up. Cue
     // clips carry their own lead-in (README), but TTS starts speaking at sample
     // 0, so clock out silence here to cover it.
-    static const int16_t kLeadIn[1600] = {0};  // 100 ms @ 16 kHz
-    esp_err_t ret = write_mono16_frames(kLeadIn, sizeof(kLeadIn) / sizeof(kLeadIn[0]));
+    esp_err_t ret = write_amp_lead_in();
     if (ret != ESP_OK) {
         // Callers skip bsp_audio_stream_end() when begin fails, so undo here.
         Set_EXIO(SPK_PA_EXIO, 0);
