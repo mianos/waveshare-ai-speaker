@@ -67,3 +67,20 @@ CONFIG_ESP_INT_WDT_TIMEOUT_MS=800
 # upload silently never starts.
 CONFIG_MBEDTLS_X509_TRUSTED_CERT_CALLBACK=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+
+# Internal-RAM margin for the AFE/WakeNet. These move the big network/audio
+# allocations to PSRAM without the WiFi/LWIP-wide TRY_ALLOCATE experiment
+# above (which slowed the first MQTT DNS lookup on every boot).
+#   - Keep the WiFi dynamic RX buffers at the 32 default: reducing them to 16
+#     made the first MQTT DNS lookup fail on every boot, and freed almost no
+#     internal RAM in practice.
+#   - The TCP send/window defaults are per connection (HTTP server + MQTT);
+#     4 KB is enough for MQTT and the STT/TTS/play streams.
+#   - MQTT buffers and mbedTLS's large TLS allocations can live in PSRAM.
+#     The MQTT *task stack* stays internal: moving it made the first
+#     getaddrinfo()/DNS lookup fail on every boot (reconnect ~28 s instead of
+#     ~12 s), so it is not worth the ~6 KB.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=4096
+CONFIG_LWIP_TCP_WND_DEFAULT=4096
+CONFIG_MQTT_BUFFERS_ON_EXTERNAL_MEMORY=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

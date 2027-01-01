@@ -80,6 +80,29 @@
 
 static const char* TAG = "wsvoice";
 
+// Task stacks that do not touch flash can live in PSRAM, like the voice/STT/
+// TTS/player workers. The TCB stays in internal RAM; only the stack moves.
+struct PsramTask {
+    StaticTask_t tcb;
+    StackType_t* stack = nullptr;
+};
+
+static TaskHandle_t createPsramTask(PsramTask& task, TaskFunction_t fn, const char* name,
+                                    uint32_t stackBytes, void* arg, UBaseType_t prio) {
+    if (!task.stack) {
+        task.stack = static_cast<StackType_t*>(
+            heap_caps_malloc(stackBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (!task.stack) {
+        ESP_LOGE(TAG, "PSRAM task %s: no stack", name);
+        return nullptr;
+    }
+    return xTaskCreateStaticPinnedToCore(fn, name, stackBytes / sizeof(StackType_t), arg, prio,
+                                         task.stack, &task.tcb, tskNO_AFFINITY);
+}
+
+static PsramTask s_telemetry_task, s_chime_task, s_say_task;
+
 // Defined in VoicePipeline.cpp; the logger hook below fills them in.
 extern volatile float    g_wakeProb;
 extern volatile uint32_t g_wakeProbTick;
@@ -474,12 +497,13 @@ extern "C" void app_main(void) {
     mqtt.registerHandler(b + "reprovision", std::regex(b + "reprovision"), handleReprovision, &app);
     mqtt.start();
 
-    // Started here, before the AFE allocates: 4 KB internal stacks are easy to
-    // find now and impossible once WakeNet10 has fragmented the heap.
+    // ota_verify touches flash, so its 4 KB stack stays internal. The
+    // telemetry stack does not touch flash and goes to PSRAM; starting it here
+    // still happens before the AFE allocates.
     {
         TaskHandle_t otaH = nullptr, telH = nullptr;
         xTaskCreate(otaVerifyTask, "ota_verify", 4096, nullptr, 4, &otaH);
-        xTaskCreate(telemetryTask, "telemetry", 4096, &app, 4, &telH);
+        telH = createPsramTask(s_telemetry_task, telemetryTask, "telemetry", 4096, &app, 4);
         if (!otaH) ESP_LOGE(TAG, "ota_verify task FAILED");
         if (!telH) ESP_LOGE(TAG, "telemetry task FAILED - no status will be published");
     }
@@ -529,7 +553,7 @@ extern "C" void app_main(void) {
         if (settings.playTone) {
             ESP_LOGI(TAG, "playing start tone");
             playChime(kStartChime, sizeof(kStartChime) / sizeof(kStartChime[0]));
-            xTaskCreate(connectChimeTask, "connchime", 4096, nullptr, 4, nullptr);
+            createPsramTask(s_chime_task, connectChimeTask, "connchime", 4096, nullptr, 4);
         }
     } else {
         ESP_LOGW(TAG, "speaker unavailable; tones and TTS playback disabled");
@@ -564,7 +588,7 @@ extern "C" void app_main(void) {
     static TtsClient tts(settings, mqtt);
     tts.start();
     app.tts = &tts;
-    xTaskCreate(mqttConnectedSpeechTask, "mqtt_say", 4096, &app, 4, nullptr);
+    createPsramTask(s_say_task, mqttConnectedSpeechTask, "mqtt_say", 4096, &app, 4);
 
     static TimerManager timerMgr(mqtt, tts, settings.sensorName);
     app.timer = &timerMgr;
